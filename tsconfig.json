@@ -17,7 +17,8 @@
 		"rewriteRelativeImportExtensions": true,
 		"paths": {
 			"pi-durable-a2a": ["./src/index.ts"],
-			"pi-durable-a2a/litellm": ["./src/litellm.ts"]
+			"pi-durable-a2a/litellm": ["./src/litellm.ts"],
+			"pi-durable-a2a/send": ["./src/send.ts"]
 		},
 		"types": ["node"]
 	},

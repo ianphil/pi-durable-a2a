@@ -262,6 +262,27 @@ Remove the compatibility route once native task operations work through the
 deployed gateway without it
 ([BerriAI/litellm#44769](https://github.com/BerriAI/litellm/pull/44769)).
 
+## Send to other agents
+
+`pi-durable-a2a/send` gives a Durable agent a model-callable `a2a_send` tool. It starts a task on another agent through a
+gateway that routes `/a2a/<agent>/` (such as LiteLLM) and returns the recipient's task ID and state without waiting for
+the answer.
+
+```ts
+import { a2aSendTool } from "pi-durable-a2a/send";
+
+registry.install({
+	name: "send",
+	tools: [a2aSendTool({ gatewayUrl, gatewayKey: () => readGatewayKey(), recipients: ["stakeholder"] })],
+});
+```
+
+- `gatewayKey` is read at each send and never enters the conversation. It is the caller's gateway key, not the
+  administrative key.
+- `recipients` restricts who the model may message; omit it to allow any agent the gateway routes.
+- No automatic retry. A refused or failed send is the tool's error, so the model can decide what to do. The tool is not
+  replayed after a crash, because a rerun could deliver the message twice.
+
 ## Development
 
 ```sh
