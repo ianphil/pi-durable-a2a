@@ -26,7 +26,7 @@ the host chooses its Durable storage backend:
 
 ```sh
 npm install --ignore-scripts \
-  https://github.com/ianphil/pi-durable-a2a/releases/download/v0.2.0/pi-durable-a2a-0.2.0.tgz \
+  https://github.com/ianphil/pi-durable-a2a/releases/download/v0.3.0/pi-durable-a2a-0.3.0.tgz \
   @earendil-works/pi-durable@1.6.0 @earendil-works/chord@1.6.0
 ```
 
