@@ -10,6 +10,7 @@ export default defineConfig({
 		alias: [
 			{ find: /^pi-durable-a2a$/, replacement: source("./src/index.ts") },
 			{ find: /^pi-durable-a2a\/litellm$/, replacement: source("./src/litellm.ts") },
+			{ find: /^pi-durable-a2a\/send$/, replacement: source("./src/send.ts") },
 		],
 	},
 });
