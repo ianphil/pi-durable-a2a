@@ -62,6 +62,11 @@ export type LiteLLMRegistry = {
 	): Promise<LiteLLMRegistration>;
 	/** Remove this agent's own registration and grant; refuses records it does not own. */
 	withdraw(agent: LiteLLMAgent, saved: LiteLLMRegistration | undefined): Promise<void>;
+	/**
+	 * Close the team if it is open: a missing or empty agents list, which LiteLLM reads as every agent, becomes
+	 * `["none"]`. Call at startup, and before putting a key into the team; `publish` and `withdraw` already do it.
+	 */
+	ensureClosed(): Promise<void>;
 };
 
 // Gateway responses, as far as this module reads them.
@@ -123,7 +128,8 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 	};
 
 	// LiteLLM replaces the whole grant list, so read, modify, write and verify under a lock.
-	const setGrant = async (id: string, granted: boolean) => {
+	// `id` undefined changes no agent and only closes an open team.
+	const setGrant = async (id: string | undefined, granted: boolean) => {
 		try {
 			await mkdir(config.grantLockDirectory, { mode: 0o700 });
 		} catch {
@@ -132,8 +138,9 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 		try {
 			const { permissions, agents: existing, raw: current } = await readGrants();
 			// An empty or missing list is unrestricted, so it is always rewritten, even when the grant is already as asked.
-			if (current.length > 0 && existing.includes(id) === granted) return;
-			const agents = granted ? [...existing, id] : existing.filter((agent) => agent !== id);
+			if (current.length > 0 && (id === undefined || existing.includes(id) === granted)) return;
+			const agents =
+				id === undefined ? existing : granted ? [...existing, id] : existing.filter((agent) => agent !== id);
 			const { object_permission_id: _id, ...other } = permissions;
 			const written = agents.length > 0 ? agents : [NONE];
 			await request("/team/update", "POST", {
@@ -141,7 +148,11 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 				object_permission: { ...other, agents: written },
 			});
 			const { agents: saved, raw } = await readGrants();
-			if (raw.length === 0 || !agents.every((agent) => saved.includes(agent)) || (!granted && saved.includes(id))) {
+			if (
+				raw.length === 0 ||
+				!agents.every((agent) => saved.includes(agent)) ||
+				(id !== undefined && !granted && saved.includes(id))
+			) {
 				throw new Error("gateway_grant_failed");
 			}
 		} finally {
@@ -157,6 +168,8 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 		row.static_headers?.Authorization === `Bearer ${agent.token}`;
 
 	return {
+		ensureClosed: () => setGrant(undefined, false),
+
 		async publish(agent, saved, persist) {
 			const listener = new URL(agent.listener);
 			if (

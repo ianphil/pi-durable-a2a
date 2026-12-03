@@ -154,6 +154,18 @@ test("never leaves a team with an empty grant list, which LiteLLM reads as every
 	});
 });
 
+test("ensureClosed closes a new team with no list, and leaves a closed one alone", async () => {
+	const { state, route } = gateway([], []);
+	delete state.permissions.agents;
+	await withGateway(route, async (registry) => {
+		await registry.ensureClosed();
+		expect(state.permissions).toEqual({ agents: ["none"], vector_stores: ["preserve-me"] });
+		state.permissions.agents = ["unrelated"];
+		await registry.ensureClosed();
+		expect(state.permissions.agents).toEqual(["unrelated"]);
+	});
+});
+
 test("a grant that saves as empty fails instead of leaving the team unrestricted", async () => {
 	const { state, route } = gateway([], ["unrelated"]);
 	const failing: Route = (req, res, body) => {
