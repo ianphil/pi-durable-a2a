@@ -129,6 +129,37 @@ test("publishes once, recovers ownership, keeps other grants and withdraws only 
 	});
 });
 
+test("never leaves a team with an empty grant list, which LiteLLM reads as every agent", async () => {
+	// A new team has no list yet; withdrawing its only agent must write the sentinel, not [].
+	const { state, route } = gateway([], []);
+	delete state.permissions.agents;
+	await withGateway(route, async (registry) => {
+		let saved: LiteLLMRegistration | undefined;
+		await registry.publish(agent, undefined, (registration) => {
+			saved = registration;
+		});
+		expect(state.permissions.agents).toEqual(["owned-id"]);
+		await registry.withdraw(agent, saved);
+		expect(state.permissions.agents).toEqual(["none"]);
+		// Publishing again replaces the sentinel rather than keeping it beside a real grant.
+		await registry.publish(agent, undefined, () => {});
+		expect(state.permissions.agents).toEqual(["owned-id"]);
+	});
+});
+
+test("a grant that saves as empty fails instead of leaving the team unrestricted", async () => {
+	const { state, route } = gateway([], ["unrelated"]);
+	const failing: Route = (req, res, body) => {
+		if (req.url === "/team/update") {
+			state.permissions = { ...JSON.parse(body).object_permission, agents: [] };
+			res.end("{}");
+		} else route(req, res, body);
+	};
+	await withGateway(failing, async (registry) => {
+		await expect(registry.publish(agent, undefined, () => {})).rejects.toThrow(/gateway_grant_failed/);
+	});
+});
+
 test("registration refuses redirects instead of sending the listener token elsewhere", async () => {
 	const received: string[] = [];
 	await withGateway(
