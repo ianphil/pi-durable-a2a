@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { createA2AServer } from "pi-durable-a2a";
-import { a2aSendTool } from "pi-durable-a2a/send";
+import { type A2ASendOutcome, a2aSendTool } from "pi-durable-a2a/send";
 import { expect, test } from "vitest";
 import { context, gate, listen, openHost, token } from "./support.ts";
 
@@ -62,10 +62,21 @@ test("a2a_send starts a task on the recipient through the gateway path and retur
 	]);
 	const models = createModels();
 	models.setProvider(senderModel.provider);
+	const outcomes: A2ASendOutcome[] = [];
 	const registry = createRegistry();
 	registry.install({
 		name: "send",
-		tools: [a2aSendTool({ gatewayUrl: gatewayBase, gatewayKey: () => "gateway-key", recipients: ["stakeholder"] })],
+		tools: [
+			a2aSendTool({
+				gatewayUrl: gatewayBase,
+				gatewayKey: () => "gateway-key",
+				recipients: ["stakeholder"],
+				observe: (outcome) => {
+					outcomes.push(outcome);
+					throw new Error("an observer failure must not fail the send");
+				},
+			}),
+		],
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
 	try {
@@ -80,6 +91,10 @@ test("a2a_send starts a task on the recipient through the gateway path and retur
 		expect(transcript).toContain('"agent":"stakeholder"');
 		expect(transcript).toMatch(/TASK_STATE_(SUBMITTED|WORKING)/);
 		expect(seenKeys).toContain("Bearer gateway-key");
+		expect(outcomes).toEqual([
+			expect.objectContaining({ kind: "sent", agent: "stakeholder", message: "Decision: keep all options open" }),
+		]);
+		expect(transcript).not.toContain("an observer failure");
 		await held.started;
 	} finally {
 		held.release();
@@ -100,4 +115,16 @@ test("a2a_send refuses recipients outside its allowed list before contacting the
 	await expect(tool.execute({ agent: "someone-else", message: "hi" }, {} as any, context)).rejects.toThrow(
 		"Not an allowed recipient",
 	);
+});
+
+test("a2a_send reports a failed send to its observer and to the model", async () => {
+	const outcomes: A2ASendOutcome[] = [];
+	const tool = a2aSendTool({
+		gatewayUrl: "http://127.0.0.1:1",
+		gatewayKey: () => "key",
+		observe: (outcome) => outcomes.push(outcome),
+	});
+	// biome-ignore lint/suspicious/noExplicitAny: the failure happens before the execution API is used
+	await expect(tool.execute({ agent: "stakeholder", message: "hi" }, {} as any, context)).rejects.toThrow();
+	expect(outcomes).toEqual([expect.objectContaining({ kind: "failed", agent: "stakeholder", message: "hi" })]);
 });

@@ -14,7 +14,23 @@ export type A2ASendOptions = {
 	readonly recipients?: readonly string[];
 	readonly name?: string;
 	readonly description?: string;
+	/**
+	 * Called once per send attempt with its outcome, for the host's own records (a log, a copy of each message). Its
+	 * errors are ignored: a failing observer must not turn a delivered message into an error the model would retry.
+	 */
+	readonly observe?: (outcome: A2ASendOutcome) => void;
 };
+
+/** What one send attempt did: the recipient's task (or a direct message reply), or why it failed. */
+export type A2ASendOutcome =
+	| {
+			readonly kind: "sent";
+			readonly agent: string;
+			readonly message: string;
+			readonly taskId?: string;
+			readonly state: string;
+	  }
+	| { readonly kind: "failed"; readonly agent: string; readonly message: string; readonly error: string };
 
 /**
  * A model-callable tool that starts a task on another agent and returns without waiting for its answer. The recipient
@@ -37,29 +53,45 @@ export function a2aSendTool(options: A2ASendOptions) {
 			if (!agent.trim() || !message.trim()) throw new Error("Agent and message are required");
 			if (options.recipients && !options.recipients.includes(agent))
 				throw new Error(`Not an allowed recipient: ${agent}`);
-			const key = (await options.gatewayKey()).trim();
-			const fetchImpl: typeof fetch = (input, init) => {
-				const headers = new Headers(init?.headers);
-				headers.set("authorization", `Bearer ${key}`);
-				// The gateway key must not follow a redirect elsewhere.
-				return fetch(input, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
+			const observe = (outcome: A2ASendOutcome) => {
+				try {
+					options.observe?.(outcome);
+				} catch {
+					// See A2ASendOptions.observe.
+				}
 			};
-			const client = await new ClientFactory({
-				transports: [new JsonRpcTransportFactory({ fetchImpl })],
-				cardResolver: new DefaultAgentCardResolver({ fetchImpl }),
-			}).createFromUrl(new URL(`/a2a/${encodeURIComponent(agent)}/`, base).href);
-			const result = await client.sendMessage(
-				SendMessageRequest.fromJSON({
-					message: { role: "ROLE_USER", messageId: randomUUID(), parts: [{ text: message }] },
-					configuration: { returnImmediately: true },
-				}),
-			);
-			// A recipient may answer with a task (usual) or, for a quick reply, a message.
-			const reply =
-				"id" in result
-					? { taskId: result.id, state: TaskState[result.status?.state ?? TaskState.TASK_STATE_UNSPECIFIED] }
-					: { state: "MESSAGE" };
-			return { output: [{ type: "text", text: JSON.stringify({ agent, ...reply }) }] };
+			try {
+				const reply = await send(agent, message);
+				observe({ kind: "sent", agent, message, ...reply });
+				return { output: [{ type: "text", text: JSON.stringify({ agent, ...reply }) }] };
+			} catch (error) {
+				observe({ kind: "failed", agent, message, error: error instanceof Error ? error.message : String(error) });
+				throw error;
+			}
 		},
 	});
+
+	async function send(agent: string, message: string): Promise<{ taskId?: string; state: string }> {
+		const key = (await options.gatewayKey()).trim();
+		const fetchImpl: typeof fetch = (input, init) => {
+			const headers = new Headers(init?.headers);
+			headers.set("authorization", `Bearer ${key}`);
+			// The gateway key must not follow a redirect elsewhere.
+			return fetch(input, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
+		};
+		const client = await new ClientFactory({
+			transports: [new JsonRpcTransportFactory({ fetchImpl })],
+			cardResolver: new DefaultAgentCardResolver({ fetchImpl }),
+		}).createFromUrl(new URL(`/a2a/${encodeURIComponent(agent)}/`, base).href);
+		const result = await client.sendMessage(
+			SendMessageRequest.fromJSON({
+				message: { role: "ROLE_USER", messageId: randomUUID(), parts: [{ text: message }] },
+				configuration: { returnImmediately: true },
+			}),
+		);
+		// A recipient may answer with a task (usual) or, for a quick reply, a message.
+		return "id" in result
+			? { taskId: result.id, state: TaskState[result.status?.state ?? TaskState.TASK_STATE_UNSPECIFIED] }
+			: { state: "MESSAGE" };
+	}
 }
