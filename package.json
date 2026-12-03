@@ -1,6 +1,6 @@
 {
 	"name": "pi-durable-a2a",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"description": "A2A integration for Pi Durable agents",
 	"license": "MIT",
 	"type": "module",
