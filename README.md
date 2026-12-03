@@ -280,6 +280,8 @@ registry.install({
 - `gatewayKey` is read at each send and never enters the conversation. It is the caller's gateway key, not the
   administrative key.
 - `recipients` restricts who the model may message; omit it to allow any agent the gateway routes.
+- `observe(outcome)` sees each attempt, `sent` (with the recipient's task ID and state) or `failed` (with the error), for
+  the host's own records. Its errors are ignored, so a failing observer cannot make a delivered message look failed.
 - No automatic retry. A refused or failed send is the tool's error, so the model can decide what to do. The tool is not
   replayed after a crash, because a rerun could deliver the message twice.
 
