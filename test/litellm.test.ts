@@ -141,6 +141,13 @@ test("never leaves a team with an empty grant list, which LiteLLM reads as every
 		expect(state.permissions.agents).toEqual(["owned-id"]);
 		await registry.withdraw(agent, saved);
 		expect(state.permissions.agents).toEqual(["none"]);
+		// Withdrawing from a team that is already open (empty or missing list) repairs it instead of returning early.
+		state.permissions.agents = [];
+		await registry.withdraw(agent, saved);
+		expect(state.permissions.agents).toEqual(["none"]);
+		delete state.permissions.agents;
+		await registry.withdraw(agent, saved);
+		expect(state.permissions.agents).toEqual(["none"]);
 		// Publishing again replaces the sentinel rather than keeping it beside a real grant.
 		await registry.publish(agent, undefined, () => {});
 		expect(state.permissions.agents).toEqual(["owned-id"]);

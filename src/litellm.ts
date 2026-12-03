@@ -130,8 +130,9 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 			throw new Error("gateway_grant_locked");
 		}
 		try {
-			const { permissions, agents: existing } = await readGrants();
-			if (existing.includes(id) === granted) return;
+			const { permissions, agents: existing, raw: current } = await readGrants();
+			// An empty or missing list is unrestricted, so it is always rewritten, even when the grant is already as asked.
+			if (current.length > 0 && existing.includes(id) === granted) return;
 			const agents = granted ? [...existing, id] : existing.filter((agent) => agent !== id);
 			const { object_permission_id: _id, ...other } = permissions;
 			const written = agents.length > 0 ? agents : [NONE];
