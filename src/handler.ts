@@ -99,7 +99,6 @@ export class A2AHandler implements A2ARequestHandler {
 				{ messageId, text, hash, acceptedAt: Date.now() },
 				BACKGROUND_CONTEXT,
 			);
-			if (admitted.kind === "busy") throw new UnsupportedOperationError("Agent busy");
 			if (admitted.kind === "conflict") throw new RequestMalformedError("Message ID conflict");
 			let record = await this.#record(admitted.taskId);
 			if (params.configuration?.returnImmediately !== true && record.state.status !== "terminal") {

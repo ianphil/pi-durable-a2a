@@ -8,8 +8,6 @@ import {
 	defineDocFamily,
 	defineExtension,
 	defineTask,
-	InboxDoc,
-	LiveDoc,
 	type SettledSubmissionRecord,
 	type SubmissionId,
 	SubmissionSettled,
@@ -54,7 +52,7 @@ export const A2ABinding = defineDocFamily<{ taskId?: TaskId<string>; hash?: stri
 	checkpointWhen: () => true,
 });
 
-/** The last admitted task of a conversation; a new message is refused while it is not terminal. */
+/** The last admitted task of a conversation; admission checks its version before admitting another. */
 const AdmissionDoc = defineDoc<{ active?: TaskId<string> }>({
 	kind: "a2a.admission",
 	version: 1,
@@ -80,7 +78,11 @@ export const A2ATask = defineTask<A2ATaskInput, A2ATaskCheckpoint, string>({
 					type: "input",
 					content: task.input.text,
 					requestId: `a2a.task:${task.id}`,
-					whenBusy: "reject",
+					// A busy conversation queues the message in Durable's inbox; each follow-up gets its own run and answer
+					// (`followUpMode: "one-at-a-time"`, the default). Another agent cannot take its message back, so a
+					// conversation-wide abort keeps it queued.
+					whenBusy: "followUp",
+					onAbort: "keep",
 					notify: { taskId: task.id, key: "answer" },
 				});
 				return {
@@ -150,14 +152,11 @@ async function submissionOutcome(
 }
 
 /** Admission result: the message's task, new or bound earlier, or why there is none. */
-export type Admission =
-	| { readonly kind: "admitted"; readonly taskId: TaskId<string> }
-	| { readonly kind: "busy" }
-	| { readonly kind: "conflict" };
+export type Admission = { readonly kind: "admitted"; readonly taskId: TaskId<string> } | { readonly kind: "conflict" };
 
 /**
  * Bind `messageId` to a new task in one commit, or return the task it is already bound to. Refuses other text under a
- * bound message ID, and a new message while the conversation is working.
+ * bound message ID. A message that arrives while the conversation is working is admitted and queued.
  */
 export function admitMessage(conversation: Conversation, input: A2ATaskInput, context: Context): Promise<Admission> {
 	return conversation.commit(async (tx): Promise<Admission> => {
@@ -168,11 +167,6 @@ export function admitMessage(conversation: Conversation, input: A2ATaskInput, co
 		const last = await tx.doc(AdmissionDoc, conversation.id);
 		const active = last.active === undefined ? undefined : await tx.task(last.active);
 		if (active) storedA2ATask(active);
-		const live = await tx.doc(LiveDoc, conversation.id);
-		const inbox = await tx.doc(InboxDoc, conversation.id);
-		if ((active && active.state.status !== "terminal") || live.run || inbox.items.length > 0) {
-			return { kind: "busy" };
-		}
 		// A background task: a conversation abort or idle wait must not include the task that is waiting on its input.
 		const taskId = await tx.createTask(A2ATask, input, { ownership: { kind: "conversation" }, background: true });
 		binding.taskId = taskId;

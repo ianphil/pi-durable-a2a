@@ -198,6 +198,7 @@ describe("clients", () => {
 					await complete.promise;
 					return fauxAssistantMessage("Read-only report");
 				},
+				fauxAssistantMessage("OK"),
 				async (_transcript, options) => {
 					options?.signal?.addEventListener("abort", () => cancel.resolve(), { once: true });
 					await cancel.promise;
@@ -211,7 +212,7 @@ describe("clients", () => {
 					pollMs: 10,
 					report: (event) => {
 						checks.push(event.check);
-						if (event.check === "working/busy") complete.resolve();
+						if (event.check === "working/queued") complete.resolve();
 					},
 				});
 				expect(result.firstTaskId).toBeTruthy();
@@ -221,8 +222,9 @@ describe("clients", () => {
 					"follow-up",
 					"paginated-list",
 					"started",
-					"working/busy",
+					"working/queued",
 					"polled-completed",
+					"queued-completed",
 					"canceled/stable-get",
 				]);
 			} finally {
