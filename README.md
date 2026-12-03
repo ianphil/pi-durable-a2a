@@ -232,7 +232,9 @@ a model-callable tool or with the key inside the agent's reach.
   time. The lock directory coordinates only callers that share it.
 - Grants fail closed. LiteLLM reads a missing or empty agents list as "every
   agent", so a list that would become empty is written as `["none"]`, and a grant
-  that reads back empty fails with `gateway_grant_failed`.
+  that reads back empty fails with `gateway_grant_failed`. `publish` and
+  `withdraw` also repair a team found open; call `ensureClosed()` at startup and
+  before putting a key into a team, so a new team is never open in between.
 - `withdraw` removes only records this agent owns. It revokes the grant before
   deleting the registration, so a failed withdrawal can be retried.
 - Gateway redirects are refused: supply the canonical gateway URL.
