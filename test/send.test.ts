@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { createA2AServer } from "pi-durable-a2a";
-import { type A2ASendOutcome, a2aSendTool } from "pi-durable-a2a/send";
+import { type A2ASendOutcome, a2aSendTool, a2aTaskTool } from "pi-durable-a2a/send";
 import { expect, test } from "vitest";
 import { context, gate, listen, openHost, token } from "./support.ts";
 
@@ -96,6 +96,35 @@ test("a2a_send starts a task on the recipient through the gateway path and retur
 		]);
 		expect(transcript).not.toContain("an observer failure");
 		await held.started;
+
+		// a2a_task reads the recipient's task through the same gateway: working while held, then its answer.
+		const taskId = (outcomes[0] as { taskId: string }).taskId;
+		const check = a2aTaskTool({
+			gatewayUrl: gatewayBase,
+			gatewayKey: () => "gateway-key",
+			recipients: ["stakeholder"],
+		});
+		const read = async () =>
+			// biome-ignore lint/suspicious/noExplicitAny: the tool uses no execution API
+			JSON.parse(
+				(
+					(await check.execute({ agent: "stakeholder", taskId }, {} as any, context)).output?.[0] as {
+						text: string;
+					}
+				).text,
+			);
+		expect(await read()).toMatchObject({ agent: "stakeholder", taskId, state: "TASK_STATE_WORKING" });
+		held.release();
+		let view = await read();
+		for (let i = 0; i < 50 && view.state !== "TASK_STATE_COMPLETED"; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			view = await read();
+		}
+		expect(view).toMatchObject({ state: "TASK_STATE_COMPLETED", answer: "Received" });
+		await expect(
+			// biome-ignore lint/suspicious/noExplicitAny: the refusal happens before the execution API is used
+			check.execute({ agent: "someone-else", taskId }, {} as any, context),
+		).rejects.toThrow("Not an allowed recipient");
 	} finally {
 		held.release();
 		await harness.close(context);

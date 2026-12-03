@@ -26,7 +26,7 @@ the host chooses its Durable storage backend:
 
 ```sh
 npm install --ignore-scripts \
-  https://github.com/ianphil/pi-durable-a2a/releases/download/v0.4.0/pi-durable-a2a-0.4.0.tgz \
+  https://github.com/ianphil/pi-durable-a2a/releases/download/v0.5.0/pi-durable-a2a-0.5.0.tgz \
   @earendil-works/pi-durable@1.6.0 @earendil-works/chord@1.6.0
 ```
 
@@ -280,6 +280,9 @@ registry.install({
 - `gatewayKey` is read at each send and never enters the conversation. It is the caller's gateway key, not the
   administrative key.
 - `recipients` restricts who the model may message; omit it to allow any agent the gateway routes.
+- `a2aTaskTool(options)` gives the model `a2a_task`: read a task it started, by agent and task ID, through the same
+  gateway, returning its state and, once settled, the recipient's answer. It changes nothing, so it is replay-safe. The
+  agent polls with it; there are no push notifications.
 - `observe(outcome)` sees each attempt, `sent` (with the recipient's task ID and state) or `failed` (with the error), for
   the host's own records. Its errors are ignored, so a failing observer cannot make a delivered message look failed.
 - No automatic retry. A refused or failed send is the tool's error, so the model can decide what to do. The tool is not

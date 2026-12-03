@@ -37,10 +37,7 @@ export type A2ASendOutcome =
  * keeps the task; the result reports its ID and state. No automatic retry: a refused or failed send is the tool's error.
  */
 export function a2aSendTool(options: A2ASendOptions) {
-	const base = new URL(options.gatewayUrl);
-	if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) {
-		throw new Error("Expected an HTTP gateway URL without credentials");
-	}
+	const connect = gatewayClient(options);
 	return defineTool({
 		name: options.name ?? "a2a_send",
 		description:
@@ -72,17 +69,7 @@ export function a2aSendTool(options: A2ASendOptions) {
 	});
 
 	async function send(agent: string, message: string): Promise<{ taskId?: string; state: string }> {
-		const key = (await options.gatewayKey()).trim();
-		const fetchImpl: typeof fetch = (input, init) => {
-			const headers = new Headers(init?.headers);
-			headers.set("authorization", `Bearer ${key}`);
-			// The gateway key must not follow a redirect elsewhere.
-			return fetch(input, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
-		};
-		const client = await new ClientFactory({
-			transports: [new JsonRpcTransportFactory({ fetchImpl })],
-			cardResolver: new DefaultAgentCardResolver({ fetchImpl }),
-		}).createFromUrl(new URL(`/a2a/${encodeURIComponent(agent)}/`, base).href);
+		const client = await connect(agent);
 		const result = await client.sendMessage(
 			SendMessageRequest.fromJSON({
 				message: { role: "ROLE_USER", messageId: randomUUID(), parts: [{ text: message }] },
@@ -94,4 +81,60 @@ export function a2aSendTool(options: A2ASendOptions) {
 			? { taskId: result.id, state: TaskState[result.status?.state ?? TaskState.TASK_STATE_UNSPECIFIED] }
 			: { state: "MESSAGE" };
 	}
+}
+
+/** Options for `a2aTaskTool`: the same gateway, key and recipients as `a2aSendTool`. */
+export type A2ATaskOptions = Pick<A2ASendOptions, "gatewayUrl" | "gatewayKey" | "recipients" | "name" | "description">;
+
+/**
+ * A model-callable tool that reads a task this agent started on another agent: its state and, once it settled, the
+ * recipient's answer. It reads and changes nothing on this agent, so it is safe to rerun after a crash.
+ */
+export function a2aTaskTool(options: A2ATaskOptions) {
+	const connect = gatewayClient(options);
+	return defineTool({
+		name: options.name ?? "a2a_task",
+		description:
+			options.description ??
+			"Check a task you started on another agent with a2a_send: its state and, once settled, the agent's answer.",
+		parameters: obj({ agent: str(), taskId: str() }),
+		replay: "safe",
+		async execute({ agent, taskId }) {
+			if (!agent.trim() || !taskId.trim()) throw new Error("Agent and task ID are required");
+			if (options.recipients && !options.recipients.includes(agent))
+				throw new Error(`Not an allowed recipient: ${agent}`);
+			const task = await (await connect(agent)).getTask({ tenant: "", id: taskId, historyLength: undefined });
+			const answer = task.status?.message?.parts
+				.map((part) => (part.content?.$case === "text" ? part.content.value : ""))
+				.join("");
+			const view = {
+				agent,
+				taskId,
+				state: TaskState[task.status?.state ?? TaskState.TASK_STATE_UNSPECIFIED],
+				...(answer ? { answer } : {}),
+			};
+			return { output: [{ type: "text", text: JSON.stringify(view) }] };
+		},
+	});
+}
+
+/** An A2A client for `agent` behind the gateway, sending the caller's gateway key and never following redirects. */
+function gatewayClient(options: Pick<A2ASendOptions, "gatewayUrl" | "gatewayKey">) {
+	const base = new URL(options.gatewayUrl);
+	if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) {
+		throw new Error("Expected an HTTP gateway URL without credentials");
+	}
+	return async (agent: string) => {
+		const key = (await options.gatewayKey()).trim();
+		const fetchImpl: typeof fetch = (input, init) => {
+			const headers = new Headers(init?.headers);
+			headers.set("authorization", `Bearer ${key}`);
+			// The gateway key must not follow a redirect elsewhere.
+			return fetch(input, { ...init, headers, redirect: "error", signal: AbortSignal.timeout(30_000) });
+		};
+		return new ClientFactory({
+			transports: [new JsonRpcTransportFactory({ fetchImpl })],
+			cardResolver: new DefaultAgentCardResolver({ fetchImpl }),
+		}).createFromUrl(new URL(`/a2a/${encodeURIComponent(agent)}/`, base).href);
+	};
 }
