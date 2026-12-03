@@ -114,11 +114,16 @@ export async function runGatewaySmoke(client: Client, options: SmokeOptions) {
 		const started = await send("poll", slow, true);
 		await report({ check: "started", taskId: started.id, messageId: `${prefix}-poll`, contextId });
 		await waitFor(started.id, TaskState.TASK_STATE_WORKING);
-		await assert.rejects(send("busy", "Read-only: reply with OK.", true), /busy/i);
-		await report({ check: "working/busy", taskId: started.id });
+		// A message sent while the agent works is queued as a submitted task and answered after the running one.
+		const queued = await send("queued", "Read-only: reply with OK.", true);
+		assert.ok(!TERMINAL.has(queued.status?.state), "A busy agent queues the message");
+		await report({ check: "working/queued", taskId: queued.id });
 		await waitFor(started.id, TaskState.TASK_STATE_COMPLETED);
 		pending.delete(started.id);
 		await report({ check: "polled-completed", taskId: started.id });
+		await waitFor(queued.id, TaskState.TASK_STATE_COMPLETED);
+		pending.delete(queued.id);
+		await report({ check: "queued-completed", taskId: queued.id });
 
 		const canceling = await send("cancel", slow, true);
 		await waitFor(canceling.id, TaskState.TASK_STATE_WORKING);

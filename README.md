@@ -127,9 +127,12 @@ their existing authentication. This package does not require Express.
 - **One shared conversation.** Every authorized caller shares one A2A context and
   one Durable conversation. Context IDs do not isolate callers; unrelated context
   IDs and tenants are rejected.
-- **One run at a time.** A message that arrives while one is working is refused
-  as busy. A follow-up is a new task in the same context. Task continuation,
-  steering and references to other tasks are not supported.
+- **One run at a time; the rest queue.** A message that arrives while one is
+  working is admitted as a task and queued in Durable's inbox; it shows working
+  and gets its own run and answer after the earlier ones, in arrival order.
+  A conversation-wide abort keeps queued messages. There is no queue limit. A
+  follow-up is a new task in the same context. Task continuation, steering and
+  references to other tasks are not supported.
 - **Message IDs are idempotency keys.** Resending a message ID returns its task;
   reusing it for different text is refused. Blocking retries wait for settlement;
   immediate retries return the current state. Each request applies its own
@@ -330,7 +333,7 @@ than a redirecting alias.
 
 The SDK client performs discovery and all task operations. The script checks
 send/get, message-ID retries and conflicting text, a follow-up that recalls a
-random marker, paginated list, start/working/completion, busy rejection and
+random marker, paginated list, start/working/completion, queued-message and
 cancellation followed by a stable canceled read. It emits step names and task
 IDs, not credentials or full answers. On failure it attempts to cancel only work
 it started and reports any cleanup failure.

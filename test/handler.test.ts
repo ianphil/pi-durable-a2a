@@ -43,16 +43,26 @@ describe("serving", () => {
 			expect(page.tasks).toHaveLength(1);
 			expect(page.nextPageToken).toBeTruthy();
 
-			// One run at a time: a second message while one is working is refused.
+			// One run at a time: a second message while one is working is queued, then answered on its own.
 			const slow = gate("Slow answer");
-			faux.setResponses([slow.response]);
+			faux.setResponses([slow.response, fauxAssistantMessage("Queued answer")]);
 			const working = (await agent.client.sendMessage(
 				send("slow", "Slow work", { returnImmediately: true }),
 			)) as Task;
 			await slow.started;
-			await expect(agent.client.sendMessage(send("busy", "Also now"))).rejects.toThrow(/busy/i);
+			const queued = (await agent.client.sendMessage(
+				send("queued", "Also now", { returnImmediately: true }),
+			)) as Task;
+			expect(queued.status?.state).toBe(TaskState.TASK_STATE_WORKING);
 			slow.release();
 			await agent.harness.waitForTask(taskId(working), context);
+			await agent.harness.waitForTask(taskId(queued), context);
+			const answered = [working, queued].map((task) =>
+				agent.client.getTask(GetTaskRequest.fromJSON({ id: task.id })),
+			);
+			const [slowDone, queuedDone] = await Promise.all(answered);
+			expect(JSON.stringify(slowDone.status)).toMatch(/Slow answer/);
+			expect(JSON.stringify(queuedDone.status)).toMatch(/Queued answer/);
 
 			// Cancellation reports canceled once Durable settles; a finished task cannot be canceled.
 			await expect(agent.client.cancelTask(CancelTaskRequest.fromJSON({ id: first.id }))).rejects.toThrow();
@@ -159,18 +169,16 @@ describe("serving", () => {
 			await agent.harness.waitForTask(taskId(duplicates[0]), context);
 			expect(await scan()).toHaveLength(1);
 
+			// Concurrent messages are all admitted: one runs, the other queues, and each gets its own answer.
 			const competingGate = gate("Winner");
-			faux.setResponses([competingGate.response]);
-			const competing = await Promise.allSettled(
+			faux.setResponses([competingGate.response, fauxAssistantMessage("Next")]);
+			const competing = (await Promise.all(
 				["one", "two"].map((id) => agent.client.sendMessage(send(id, id, { returnImmediately: true }))),
-			);
-			const winners = competing.filter((result) => result.status === "fulfilled");
-			const losers = competing.filter((result) => result.status === "rejected");
-			expect(winners).toHaveLength(1);
-			expect(String(losers[0]?.reason)).toMatch(/busy/i);
+			)) as Task[];
+			expect(new Set(competing.map((task) => task.id)).size).toBe(2);
 			competingGate.release();
-			await agent.harness.waitForTask(taskId(winners[0].value as Task), context);
-			expect(await scan()).toHaveLength(2);
+			for (const task of competing) await agent.harness.waitForTask(taskId(task), context);
+			expect(await scan()).toHaveLength(3);
 		});
 	});
 
