@@ -107,6 +107,10 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 		return rows;
 	};
 
+	// LiteLLM reads a missing or empty agents list as "every agent", so an empty grant is written as this sentinel,
+	// which names no agent, and a saved list must never be empty.
+	const NONE = "none";
+
 	const readGrants = async () => {
 		const info = (await request(`/team/info?team_id=${encodeURIComponent(config.teamId)}`)) as TeamInfo;
 		if (info.team_info?.team_id !== config.teamId) throw new Error("gateway_team_invalid");
@@ -115,7 +119,7 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 		if (!Array.isArray(agents) || agents.some((agent) => typeof agent !== "string")) {
 			throw new Error("gateway_team_invalid");
 		}
-		return { permissions, agents: agents as string[] };
+		return { permissions, agents: (agents as string[]).filter((agent) => agent !== NONE), raw: agents as string[] };
 	};
 
 	// LiteLLM replaces the whole grant list, so read, modify, write and verify under a lock.
@@ -130,9 +134,13 @@ export function liteLLMRegistry(config: LiteLLMConfig): LiteLLMRegistry {
 			if (existing.includes(id) === granted) return;
 			const agents = granted ? [...existing, id] : existing.filter((agent) => agent !== id);
 			const { object_permission_id: _id, ...other } = permissions;
-			await request("/team/update", "POST", { team_id: config.teamId, object_permission: { ...other, agents } });
-			const saved = (await readGrants()).agents;
-			if (!agents.every((agent) => saved.includes(agent)) || (!granted && saved.includes(id))) {
+			const written = agents.length > 0 ? agents : [NONE];
+			await request("/team/update", "POST", {
+				team_id: config.teamId,
+				object_permission: { ...other, agents: written },
+			});
+			const { agents: saved, raw } = await readGrants();
+			if (raw.length === 0 || !agents.every((agent) => saved.includes(agent)) || (!granted && saved.includes(id))) {
 				throw new Error("gateway_grant_failed");
 			}
 		} finally {
