@@ -74,7 +74,7 @@ export const A2ATask = defineTask<A2ATaskInput, A2ATaskCheckpoint, string>({
 		async submit(task, runtime, context) {
 			const conversation = await handleOf(runtime, context);
 			await runtime.commit(async (tx) => {
-				const submissionId = await conversation.submit(tx, {
+				const submissionId = await conversation.admit(tx, {
 					type: "input",
 					content: task.input.text,
 					requestId: `a2a.task:${task.id}`,
